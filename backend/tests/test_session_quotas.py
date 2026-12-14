@@ -28,8 +28,12 @@ def test_session_quotas():
         assert can_send_message(session) is False
         assert increment_message_count(db, session) is False
 
+        db.refresh(session)
+        assert session.message_count == 30
+
         print("Conversation quota test passed!")
         print("Message quota test passed!")
+        print("Message count never exceeded 30!")
 
         db.delete(session)
         db.commit()

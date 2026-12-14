@@ -1,6 +1,6 @@
 from sqlalchemy.orm import Session as DBSession
 from app.models.session import Session
-
+from sqlalchemy import update
 
 MAX_CONVERSATIONS = 3
 MAX_MESSAGES = 30
@@ -37,10 +37,19 @@ def increment_conversation_count(db: DBSession, session: Session):
 
 
 def increment_message_count(db: DBSession, session: Session):
-    if not can_send_message(session):
+    result = db.execute(
+        update(Session)
+        .where(
+            Session.id == session.id,
+            Session.message_count < MAX_MESSAGES
+        )
+        .values(message_count=Session.message_count + 1)
+    )
+
+    db.commit()
+
+    if result.rowcount == 0:
         return False
 
-    session.message_count += 1
-    db.commit()
     db.refresh(session)
     return True
