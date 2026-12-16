@@ -1,5 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session as DBSession
+from pydantic import BaseModel, Field
+from langchain_core.messages import HumanMessage
 
 from app.database.connection import get_db
 from app.services.session_service import (
@@ -8,8 +10,7 @@ from app.services.session_service import (
 )
 from app.services.conversation_service import get_conversation
 from app.services.message_service import create_message
-
-from pydantic import BaseModel, Field
+from app.agents.graph import graph
 
 router = APIRouter(prefix="/api/chat", tags=["Chat"])
 
@@ -19,6 +20,20 @@ COOKIE_NAME = "arra_session"
 class ChatRequest(BaseModel):
     conversation_id: str
     message: str = Field(min_length=1)
+
+
+def extract_text(content):
+    if isinstance(content, str):
+        return content
+
+    if isinstance(content, list):
+        return "\n".join(
+            block["text"]
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
+
+    return str(content)
 
 
 @router.post("/")
@@ -31,20 +46,29 @@ def send_message(
     session_id = request.cookies.get(COOKIE_NAME)
 
     if not session_id:
-        raise HTTPException(status_code=401, detail="Session not found")
+        raise HTTPException(
+            status_code=401,
+            detail="Session not found"
+        )
 
     session = get_session(db, session_id)
 
     if not session:
-        raise HTTPException(status_code=401, detail="Invalid session")
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid session"
+        )
 
     # 2. Validate conversation ownership
     conversation = get_conversation(db, data.conversation_id)
 
     if not conversation or conversation.session_id != session.id:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Conversation not found"
+        )
 
-    # 3. Reserve message quota
+    # 3. Enforce message quota
     if not increment_message_count(db, session):
         raise HTTPException(
             status_code=429,
@@ -59,8 +83,44 @@ def send_message(
         data.message
     )
 
+    # 5. Invoke LangGraph using the existing conversation thread
+    config = {
+        "configurable": {
+            "thread_id": conversation.thread_id
+        }
+    }
+
+    try:
+        response = graph.invoke(
+            {
+                "messages": [
+                    HumanMessage(content=data.message)
+                ]
+            },
+            config=config
+        )
+
+        # 6. Extract assistant response
+        assistant_message = response["messages"][-1]
+        assistant_text = extract_text(assistant_message.content)
+
+        # 7. Save assistant response
+        saved_assistant_message = create_message(
+            db,
+            conversation.id,
+            "assistant",
+            assistant_text
+        )
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to generate assistant response."
+        ) from e
+
     return {
-        "message": "User message received successfully",
-        "message_id": user_message.id,
+        "user_message_id": user_message.id,
+        "assistant_message_id": saved_assistant_message.id,
+        "response": assistant_text,
         "remaining_messages": 30 - session.message_count
     }

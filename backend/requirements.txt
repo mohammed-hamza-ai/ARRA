@@ -9,3 +9,4 @@ langchain-google-genai
 chromadb
 pytest
 httpx
+langgraph-checkpoint-sqlite
