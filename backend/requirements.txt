@@ -10,3 +10,4 @@ chromadb
 pytest
 httpx
 langgraph-checkpoint-sqlite
+langchain-tavily
