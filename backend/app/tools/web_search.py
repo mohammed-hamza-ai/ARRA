@@ -1,3 +1,4 @@
+from langchain.tools import tool
 from langchain_tavily import TavilySearch
 
 from app.core.config import settings
@@ -11,8 +12,12 @@ web_search_tool = TavilySearch(
 )
 
 
+@tool
 def search_web(query: str) -> dict:
-    """Search the web and return normalized sources."""
+    """Search the web for information relevant to the user's query.
+    
+    Returns normalized web sources containing titles, URLs, and content.
+    """
 
     results = web_search_tool.invoke({"query": query})
 
