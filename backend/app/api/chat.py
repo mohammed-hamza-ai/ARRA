@@ -2,6 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session as DBSession
 from pydantic import BaseModel, Field
 from langchain_core.messages import HumanMessage
+import json
+from fastapi.responses import StreamingResponse
 
 from app.database.connection import get_db
 from app.services.session_service import (
@@ -124,3 +126,119 @@ def send_message(
         "response": assistant_text,
         "remaining_messages": 30 - session.message_count
     }
+
+
+
+@router.post("/stream")
+def stream_message(
+    data: ChatRequest,
+    request: Request,
+    db: DBSession = Depends(get_db)
+):
+    # 1. Validate anonymous session
+    session_id = request.cookies.get(COOKIE_NAME)
+
+    if not session_id:
+        raise HTTPException(status_code=401, detail="Session not found")
+
+    session = get_session(db, session_id)
+
+    if not session:
+        raise HTTPException(status_code=401, detail="Invalid session")
+
+    # 2. Validate conversation ownership
+    conversation = get_conversation(db, data.conversation_id)
+
+    if not conversation or conversation.session_id != session.id:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    # 3. Enforce message quota
+    if not increment_message_count(db, session):
+        raise HTTPException(
+            status_code=429,
+            detail="Message limit reached."
+        )
+
+    # 4. Save user message
+    user_message = create_message(
+        db, conversation.id, "user", data.message
+    )
+
+    # 5. Prepare LangGraph configuration
+    config = {
+        "configurable": {
+            "thread_id": conversation.thread_id
+        }
+    }
+
+    # 6. Stream response
+    def generate():
+        assistant_text = ""
+
+        try:
+            yield f"event: status\ndata: {json.dumps({'message': 'Generating response...'})}\n\n"
+
+            for chunk, metadata in graph.stream(
+                {"messages": [HumanMessage(content=data.message)]},
+                config=config,
+                stream_mode="messages"
+            ):
+                # Only process chunks from the LLM node
+                if metadata.get("langgraph_node") != "llm":
+                    continue
+
+                content = chunk.content
+
+                if isinstance(content, str):
+                    token = content
+
+                elif isinstance(content, list):
+                    token = "".join(
+                        block.get("text", "")
+                        for block in content
+                        if isinstance(block, dict)
+                        and block.get("type") == "text"
+                    )
+
+                else:
+                    token = ""
+
+                if token:
+                    assistant_text += token
+
+                    yield (
+                        f"event: token\n"
+                        f"data: {json.dumps({'token': token})}\n\n"
+                    )
+
+            # 7. Save completed assistant response
+            saved_message = create_message(
+                db,
+                conversation.id,
+                "assistant",
+                assistant_text
+            )
+
+            # 8. Notify frontend that generation is complete
+            yield (
+                f"event: done\n"
+                f"data: {json.dumps({'assistant_message_id': saved_message.id})}\n\n"
+            )
+
+        except Exception:
+            db.rollback()
+
+            yield (
+                f"event: error\n"
+                f"data: {json.dumps({'message': 'Failed to generate response.'})}\n\n"
+            )
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )

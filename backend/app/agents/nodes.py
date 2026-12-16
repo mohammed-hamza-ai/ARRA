@@ -5,7 +5,8 @@ from app.agents.state import AgentState
 llm = ChatGoogleGenerativeAI(
     model=settings.LLM_MODEL,
     google_api_key=settings.GEMINI_API_KEY,
-    temperature=0
+    temperature=0,
+    streaming = True
 )
 
 
