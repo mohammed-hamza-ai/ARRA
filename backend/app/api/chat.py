@@ -178,38 +178,50 @@ def stream_message(
         try:
             yield f"event: status\ndata: {json.dumps({'message': 'Generating response...'})}\n\n"
 
-            for chunk, metadata in graph.stream(
+            for mode, chunk in graph.stream(
                 {"messages": [HumanMessage(content=data.message)]},
                 config=config,
-                stream_mode="messages"
+                stream_mode=["messages", "custom"]
             ):
-                # Only process chunks from the LLM node
-                if metadata.get("langgraph_node") != "llm":
+                # Handle custom progress events
+                if mode == "custom":
+                    if chunk.get("type") == "status":
+                        yield (
+                            f"event: status\n"
+                            f"data: {json.dumps({'message': chunk['message']})}\n\n"
+                        )
                     continue
 
-                content = chunk.content
+                # Handle generated message tokens
+                if mode == "messages":
+                    message_chunk, metadata = chunk
 
-                if isinstance(content, str):
-                    token = content
+                    if metadata.get("langgraph_node") != "llm":
+                        continue
 
-                elif isinstance(content, list):
-                    token = "".join(
-                        block.get("text", "")
-                        for block in content
-                        if isinstance(block, dict)
-                        and block.get("type") == "text"
-                    )
+                    content = message_chunk.content
 
-                else:
-                    token = ""
+                    if isinstance(content, str):
+                        token = content
 
-                if token:
-                    assistant_text += token
+                    elif isinstance(content, list):
+                        token = "".join(
+                            block.get("text", "")
+                            for block in content
+                            if isinstance(block, dict)
+                            and block.get("type") == "text"
+                        )
 
-                    yield (
-                        f"event: token\n"
-                        f"data: {json.dumps({'token': token})}\n\n"
-                    )
+                    else:
+                        token = ""
+
+                    if token:
+                        assistant_text += token
+
+                        yield (
+                            f"event: token\n"
+                            f"data: {json.dumps({'token': token})}\n\n"
+                        )
 
             # 7. Save completed assistant response
             saved_message = create_message(
