@@ -11,7 +11,7 @@ from app.services.session_service import (
     increment_message_count
 )
 from app.services.conversation_service import get_conversation
-from app.services.message_service import create_message
+from app.services.message_service import create_message, create_sources
 from app.agents.graph import graph
 
 router = APIRouter(prefix="/api/chat", tags=["Chat"])
@@ -98,6 +98,9 @@ def send_message(
                 "messages": [
                     HumanMessage(content=data.message)
                 ]
+                "sources": [],
+                "tool_call_count": 0,
+                "force_final_answer": False
             },
             config=config
         )
@@ -124,6 +127,7 @@ def send_message(
         "user_message_id": user_message.id,
         "assistant_message_id": saved_assistant_message.id,
         "response": assistant_text,
+        "sources": sources,
         "remaining_messages": 30 - session.message_count
     }
 
@@ -179,9 +183,26 @@ def stream_message(
             yield f"event: status\ndata: {json.dumps({'message': 'Generating response...'})}\n\n"
 
             for mode, chunk in graph.stream(
-                {"messages": [HumanMessage(content=data.message)]},
+                if mode == "updates":
+                    if "tools" in chunk:
+                        sources = chunk["tools"].get("sources", [])
+
+                        if sources:
+                            create_sources(db, saved_message.id, sources)
+
+                            yield (
+                                f"event: sources\n"
+                                f"data: {json.dumps(sources)}\n\n"
+                            )
+
+                    continue
+                {
+                    "messages": [HumanMessage(content=data.message)]
+                    "sources": [],
+                    "tool_call_count": 0                
+                },
                 config=config,
-                stream_mode=["messages", "custom"]
+                stream_mode=["messages", "custom", "updates"]
             ):
                 # Handle custom progress events
                 if mode == "custom":
@@ -231,6 +252,16 @@ def stream_message(
                 assistant_text
             )
 
+            # Save sources associated with this assistant response
+            sources = response.get("sources", [])
+
+            if sources:
+                create_sources(
+                    db,
+                    saved_assistant_message.id,
+                    sources
+                )
+
             # 8. Notify frontend that generation is complete
             yield (
                 f"event: done\n"
@@ -251,6 +282,6 @@ def stream_message(
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
-            "X-Accel-Buffering": "no"
+            "X-Accel-Buffering": "no",
         }
     )
