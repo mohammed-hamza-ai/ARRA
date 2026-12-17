@@ -1,9 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session as DBSession
 from pydantic import BaseModel, Field
 from langchain_core.messages import HumanMessage
 import json
-from fastapi.responses import StreamingResponse
 
 from app.database.connection import get_db
 from app.services.session_service import (
@@ -44,48 +44,31 @@ def send_message(
     request: Request,
     db: DBSession = Depends(get_db)
 ):
-    # 1. Validate anonymous session
     session_id = request.cookies.get(COOKIE_NAME)
 
     if not session_id:
-        raise HTTPException(
-            status_code=401,
-            detail="Session not found"
-        )
+        raise HTTPException(status_code=401, detail="Session not found")
 
     session = get_session(db, session_id)
 
     if not session:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid session"
-        )
+        raise HTTPException(status_code=401, detail="Invalid session")
 
-    # 2. Validate conversation ownership
     conversation = get_conversation(db, data.conversation_id)
 
     if not conversation or conversation.session_id != session.id:
-        raise HTTPException(
-            status_code=404,
-            detail="Conversation not found"
-        )
+        raise HTTPException(status_code=404, detail="Conversation not found")
 
-    # 3. Enforce message quota
     if not increment_message_count(db, session):
         raise HTTPException(
             status_code=429,
             detail="Message limit reached. Maximum 30 messages allowed."
         )
 
-    # 4. Save user message
     user_message = create_message(
-        db,
-        conversation.id,
-        "user",
-        data.message
+        db, conversation.id, "user", data.message
     )
 
-    # 5. Invoke LangGraph using the existing conversation thread
     config = {
         "configurable": {
             "thread_id": conversation.thread_id
@@ -95,9 +78,7 @@ def send_message(
     try:
         response = graph.invoke(
             {
-                "messages": [
-                    HumanMessage(content=data.message)
-                ]
+                "messages": [HumanMessage(content=data.message)],
                 "sources": [],
                 "tool_call_count": 0,
                 "force_final_answer": False
@@ -105,17 +86,20 @@ def send_message(
             config=config
         )
 
-        # 6. Extract assistant response
         assistant_message = response["messages"][-1]
         assistant_text = extract_text(assistant_message.content)
 
-        # 7. Save assistant response
         saved_assistant_message = create_message(
             db,
             conversation.id,
             "assistant",
             assistant_text
         )
+
+        sources = response.get("sources", [])
+
+        if sources:
+            create_sources(db, saved_assistant_message.id, sources)
 
     except Exception as e:
         raise HTTPException(
@@ -132,14 +116,12 @@ def send_message(
     }
 
 
-
 @router.post("/stream")
 def stream_message(
     data: ChatRequest,
     request: Request,
     db: DBSession = Depends(get_db)
 ):
-    # 1. Validate anonymous session
     session_id = request.cookies.get(COOKIE_NAME)
 
     if not session_id:
@@ -150,70 +132,84 @@ def stream_message(
     if not session:
         raise HTTPException(status_code=401, detail="Invalid session")
 
-    # 2. Validate conversation ownership
     conversation = get_conversation(db, data.conversation_id)
 
     if not conversation or conversation.session_id != session.id:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
-    # 3. Enforce message quota
     if not increment_message_count(db, session):
         raise HTTPException(
             status_code=429,
             detail="Message limit reached."
         )
 
-    # 4. Save user message
-    user_message = create_message(
+    create_message(
         db, conversation.id, "user", data.message
     )
 
-    # 5. Prepare LangGraph configuration
     config = {
         "configurable": {
             "thread_id": conversation.thread_id
         }
     }
 
-    # 6. Stream response
     def generate():
         assistant_text = ""
-
+        collected_sources = {}
+        
         try:
-            yield f"event: status\ndata: {json.dumps({'message': 'Generating response...'})}\n\n"
+            yield (
+                f"event: status\n"
+                f"data: {json.dumps({'message': 'Generating response...'})}\n\n"
+            )
 
             for mode, chunk in graph.stream(
-                if mode == "updates":
-                    if "tools" in chunk:
-                        sources = chunk["tools"].get("sources", [])
-
-                        if sources:
-                            create_sources(db, saved_message.id, sources)
-
-                            yield (
-                                f"event: sources\n"
-                                f"data: {json.dumps(sources)}\n\n"
-                            )
-
-                    continue
                 {
-                    "messages": [HumanMessage(content=data.message)]
+                    "messages": [HumanMessage(content=data.message)],
                     "sources": [],
-                    "tool_call_count": 0                
+                    "tool_call_count": 0,
+                    "force_final_answer": False
                 },
                 config=config,
                 stream_mode=["messages", "custom", "updates"]
             ):
-                # Handle custom progress events
+
+                # Handle tool updates and send sources immediately
+                if mode == "updates":
+                    if "tools" in chunk:
+                        sources = chunk["tools"].get("sources", [])
+
+                        new_sources = []
+
+                        for source in sources:
+                            key = (
+                                source.get("source_type"),
+                                source.get("url")
+                            )
+
+                            if key not in collected_sources:
+                                collected_sources[key] = source
+                                new_sources.append(source)
+
+                        if new_sources:
+                            yield (
+                                f"event: sources\n"
+                                f"data: {json.dumps(new_sources)}\n\n"
+                            )
+
+                    continue
+
+                # Handle progress updates
                 if mode == "custom":
                     if chunk.get("type") == "status":
                         yield (
                             f"event: status\n"
                             f"data: {json.dumps({'message': chunk['message']})}\n\n"
                         )
+
                     continue
 
-                # Handle generated message tokens
+                # Handle generated tokens
                 if mode == "messages":
                     message_chunk, metadata = chunk
 
@@ -244,7 +240,7 @@ def stream_message(
                             f"data: {json.dumps({'token': token})}\n\n"
                         )
 
-            # 7. Save completed assistant response
+            # Save the completed assistant response
             saved_message = create_message(
                 db,
                 conversation.id,
@@ -252,17 +248,13 @@ def stream_message(
                 assistant_text
             )
 
-            # Save sources associated with this assistant response
-            sources = response.get("sources", [])
+            # Persist sources against the completed assistant message
+            sources = list(collected_sources.values())
 
             if sources:
-                create_sources(
-                    db,
-                    saved_assistant_message.id,
-                    sources
-                )
+                create_sources(db, saved_message.id, sources)
 
-            # 8. Notify frontend that generation is complete
+            # Notify frontend only after persistence succeeds
             yield (
                 f"event: done\n"
                 f"data: {json.dumps({'assistant_message_id': saved_message.id})}\n\n"

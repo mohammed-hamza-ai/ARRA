@@ -5,6 +5,7 @@ from app.database.connection import get_db
 from app.services.session_service import get_session
 from app.services.conversation_service import get_conversation
 from app.services.message_service import get_conversation_messages
+from app.models.source import Source
 
 router = APIRouter(prefix="/api/conversations", tags=["Messages"])
 
@@ -34,12 +35,27 @@ def get_messages(
 
     messages = get_conversation_messages(db, conversation_id)
 
-    return [
-        {
+    result = []
+
+    for message in messages:
+        sources = db.query(Source).filter(
+            Source.message_id == message.id
+        ).all()
+
+        result.append({
             "id": message.id,
             "role": message.role,
             "content": message.content,
-            "created_at": message.created_at
-        }
-        for message in messages
-    ]
+            "created_at": message.created_at,
+            "sources": [
+                {
+                    "title": source.title,
+                    "url": source.url,
+                    "source_type": source.source_type,
+                    "source_metadata": source.source_metadata
+                }
+                for source in sources
+            ]
+        })
+
+    return result

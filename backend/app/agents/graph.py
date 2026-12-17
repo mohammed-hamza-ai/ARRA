@@ -1,13 +1,15 @@
 from langgraph.graph import StateGraph, START, END
 from langgraph.prebuilt import ToolNode
 import json
+from langgraph.config import get_stream_writer
+
 from app.agents.state import AgentState
 from app.agents.nodes import call_llm
 from app.agents.checkpointer import checkpointer
 from app.tools import tools
 
 
-MAX_TOOL_CALLS = 3
+MAX_TOOL_CALLS = 15
 
 
 def route_after_llm(state: AgentState):
@@ -33,7 +35,28 @@ def execute_tools(state: AgentState):
     current_count = state.get("tool_call_count", 0)
     last_message = state["messages"][-1]
 
+    writer = get_stream_writer()
+
+    for tool_call in last_message.tool_calls:
+        tool_name = tool_call["name"]
+
+        if tool_name == "search_web":
+            writer({
+                "type": "status",
+                "message": "Searching the web..."
+            })
+
+        elif tool_name == "search_academic":
+            writer({
+                "type": "status",
+                "message": "Searching academic papers..."
+            })
     result = tool_node.invoke(state)
+
+    writer({
+        "type": "status",
+        "message": "Reviewing retrieved sources..."
+    })
 
     collected_sources = []
 
