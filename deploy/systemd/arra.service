@@ -1,0 +1,15 @@
+[Unit]
+Description=ARRA FastAPI Backend
+After=network.target
+
+[Service]
+User=arra
+Group=www-data
+WorkingDirectory=/opt/arra/backend
+EnvironmentFile=/opt/arra/backend/.env
+ExecStart=/opt/arra/backend/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
