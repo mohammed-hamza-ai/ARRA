@@ -1,7 +1,15 @@
+from pathlib import Path
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-DATABASE_URL = "sqlite:///./arra.db"
+from app.core.config import settings
+
+
+database_path = Path(settings.DATABASE_PATH)
+database_path.parent.mkdir(parents=True, exist_ok=True)
+
+DATABASE_URL = f"sqlite:///{database_path}"
 
 engine = create_engine(
     DATABASE_URL,
