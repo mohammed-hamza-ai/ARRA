@@ -49,3 +49,7 @@ Thumbs.db
 # LangSmith / local experiment data
 .langsmith/PROJECT_PLAN.md
 PROJECT_PLAN.md
+
+# SQLite temporary files
+*.db-wal
+*.db-shm
