@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import './App.css'
 
 import ChatInput from './components/chat/ChatInput'
@@ -24,6 +24,26 @@ function App() {
   const [status, setStatus] = useState('Ready')
   const [error, setError] = useState('')
 
+
+  // Load a selected conversation
+  const handleSelectConversation = useCallback(async (conversationId: string) => {
+    try {
+      setError('')
+
+      const history = await getConversationMessages(conversationId)
+
+      setMessages(history.map((message) => ({
+        id: message.id,
+        role: message.role,
+        content: message.content,
+        sources: message.sources,
+      })))
+
+      setActiveConversationId(conversationId)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load conversation')
+    }
+  }, [])
   // Initialize session and load conversations
   useEffect(() => {
     const initializeApp = async () => {
@@ -44,29 +64,7 @@ function App() {
     }
 
     initializeApp()
-  }, [])
-
-  // Load a selected conversation
-  const handleSelectConversation = async (conversationId: string) => {
-    if (isLoading) return
-
-    try {
-      setError('')
-
-      const history = await getConversationMessages(conversationId)
-
-      setMessages(history.map((message) => ({
-        id: message.id,
-        role: message.role,
-        content: message.content,
-        sources: message.sources,
-      })))
-
-      setActiveConversationId(conversationId)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load conversation')
-    }
-  }
+  }, [handleSelectConversation])
 
   // Create a new conversation
   const handleNewChat = async () => {
