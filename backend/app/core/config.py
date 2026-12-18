@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     DATABASE_PATH: str = "./arra.db"
     CHECKPOINT_DATABASE_PATH: str = "./checkpoints.db"
 
+    COOKIE_SECURE: bool = False
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

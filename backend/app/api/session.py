@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session as DBSession
 
 from app.database.connection import get_db
 from app.services.session_service import create_session, get_session
+from app.core.config import settings
 
 router = APIRouter(prefix="/api/session", tags=["Session"])
 
@@ -29,7 +30,7 @@ def get_or_create_session(
         key=COOKIE_NAME,
         value=session.id,
         httponly=True,
-        secure=False,  # Change to True when deployed with HTTPS
+        secure=settings.COOKIE_SECURE,
         samesite="lax",
         max_age=60 * 60 * 24 * 365
     )
