@@ -287,7 +287,86 @@ The objective is not simply to connect an LLM to a chat interface, but to build 
 The project focuses on understanding and implementing the underlying engineering components required to move from basic LLM interactions towards more capable, stateful AI applications.
 
 ---
+## Getting Started
 
-**Developed by Mohammed Hamza**
+### Prerequisites
+- Python 3.11+
+- Node.js and npm
+- Git
+- Google Gemini API key
+- Tavily API key
 
-GitHub: https://github.com/mohammed-hamza-ai
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/mohammed-hamza-ai/ARRA.git
+cd ARRA
+```
+
+### 2. Backend Setup
+
+Create a virtual environment:
+
+```bash
+python -m venv venv
+```
+
+Activate it:
+
+**Windows:**
+```bash
+venv\Scripts\activate
+```
+
+**Linux/macOS:**
+```bash
+source venv/bin/activate
+```
+
+Install dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+### 3. Environment Configuration
+
+Create the required `.env` file using the environment variables defined by the backend configuration.
+
+Add your Gemini and Tavily API credentials.
+
+Never commit API keys or other sensitive configuration.
+
+### 4. Frontend Setup
+
+Navigate to the frontend directory:
+
+```bash
+cd frontend
+```
+
+Install dependencies:
+
+```bash
+npm install
+```
+
+Configure the frontend environment variables in `.env` according to the frontend configuration.
+
+### 5. Run the Application
+
+Start the backend using the configured FastAPI application entry point.
+
+Start the frontend:
+
+```bash
+npm run dev
+```
+
+Access the frontend using the URL provided by Vite.
+
+FastAPI documentation is available at:
+
+```text
+http://localhost:8000/docs
+```
